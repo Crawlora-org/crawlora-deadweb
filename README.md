@@ -1,12 +1,10 @@
 # crawlora-deadweb
 
-**Is a domain genuinely dead — or just blocking your bot?** Tell them apart from one passive probe.
+[![Go Reference](https://pkg.go.dev/badge/github.com/Crawlora-org/crawlora-deadweb.svg)](https://pkg.go.dev/github.com/Crawlora-org/crawlora-deadweb) [![Release](https://img.shields.io/github/v/release/Crawlora-org/crawlora-deadweb)](https://github.com/Crawlora-org/crawlora-deadweb/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`crawlora-deadweb` is a small, dependency-free CLI (and Go library) that probes a domain and
-classifies it **alive / redirect / blocked / dead**, with the *reason*. It tells a domain that's
-**gone** (no DNS, nothing listening) from one that's **alive but refusing automated clients**
-(403 / 429 / anti-bot). Most "dead link" checkers conflate the two — and that's exactly the error
-behind the myth that ~27% of the web is dead. It isn't.
+**Most "dead links" aren't dead — they're alive and blocking your bot.** A reachability scan of the top 10M domains found only **~14% are genuinely dead**, not the usual ~27.6% — because most "dead link" checkers conflate a domain that's *gone* with one that's *alive but refusing automated clients*.
+
+`crawlora-deadweb` is the open classifier behind that finding — a small, dependency-free CLI (and Go library) that probes a domain and labels it **alive / redirect / blocked / dead**, with the *reason*: **gone** (no DNS, nothing listening) vs. **alive but refusing automated clients** (403 / 429 / anti-bot).
 
 It is a **classifier, not an unblocker.** It does a DNS lookup, a TCP connect, and one honest
 `GET /`, reads the response, and labels it. It never logs in, submits a form, solves a challenge,
