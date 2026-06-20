@@ -6,6 +6,8 @@
 
 `crawlora-deadweb` is the open classifier behind that finding — a small, dependency-free CLI (and Go library) that probes a domain and labels it **alive / redirect / blocked / dead**, with the *reason*: **gone** (no DNS, nothing listening) vs. **alive but refusing automated clients** (403 / 429 / anti-bot).
 
+![crawlora-deadweb classifying domains as alive, blocked, or dead](docs/cli-demo.png)
+
 It is a **classifier, not an unblocker.** It does a DNS lookup, a TCP connect, and one honest
 `GET /`, reads the response, and labels it. It never logs in, submits a form, solves a challenge,
 or tries to defeat anything.
