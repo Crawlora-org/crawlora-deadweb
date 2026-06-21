@@ -19,12 +19,23 @@ import (
 	"time"
 
 	"github.com/Crawlora-org/crawlora-deadweb/classify"
+	"github.com/Crawlora-org/crawlora-deadweb/commoncrawl"
 )
 
 // version is overwritten by the goreleaser build (-ldflags "-X main.version=...").
 var version = "dev"
 
 func main() {
+	// `cc` is the Common Crawl longitudinal subcommand group; everything else is
+	// the flat single-domain classifier (unchanged, backward-compatible).
+	if len(os.Args) > 1 && os.Args[1] == "cc" {
+		if err := commoncrawl.Run(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	jsonOut := flag.Bool("json", false, "Output NDJSON (one compact object per line).")
 	browser := flag.Bool("browser", false, "Also fetch the measured browser-fingerprint arm from the Crawlora API (needs a key).")
 	timeout := flag.Duration("timeout", 20*time.Second, "Per-attempt timeout for the local probe.")

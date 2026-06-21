@@ -122,6 +122,45 @@ res := classify.Inspect(ctx, "example.com", classify.Options{})
 fmt.Println(res.Outcome, res.Reason) // alive ok
 ```
 
+## Common Crawl: a longitudinal dead-web panel (`cc`)
+
+The classifier above is a *snapshot*. The `cc` subcommands build a **longitudinal** view — *when*
+domains went dark — from **[Common Crawl's `robotstxt` subset](https://commoncrawl.org/columnar-index)**:
+every monthly crawl since ~2018 records an HTTP response for `/robots.txt` on tens of millions of
+hosts (~40M registered domains/crawl), so a domain that was present for years and then **disappears**
+is a death/abandonment signal — over a window no single live scan can reproduce.
+
+The catch: *disappearance over-counts death* (a vanished domain may be alive-but-blocking the crawler,
+or merely dropped from the crawl's seed set). So `cc` ends with a **calibration** step that live-probes
+a sample (reusing the classifier above) and reports the share that is *truly* dead, with confidence
+intervals — turning "X% disappeared" into a defensible "Y% dead".
+
+```sh
+# 1. per-crawl reachability panels (reads CC parquet over HTTPS; needs the duckdb CLI on PATH)
+crawlora-deadweb cc extract --from 2018 --to 2026 --out panel/
+# 2. merge into a labeled longitudinal panel: alive_present / dead_candidate / dark_ambiguous / intermittent
+crawlora-deadweb cc merge --panel 'panel/*.parquet' --out labeled.parquet
+# 3. analyze (label mix, last-seen-state split, coverage)
+crawlora-deadweb cc analyze --labeled labeled.parquet
+# 4. draw a calibration sample, live-probe it, and calibrate
+crawlora-deadweb cc sample --labeled labeled.parquet -n 20000 > sample.csv
+cut -d, -f1 sample.csv | crawlora-deadweb --json --concurrency 50 > probe.ndjson
+crawlora-deadweb cc calibrate --sample sample.csv --probe probe.ndjson
+```
+
+```
+$ crawlora-deadweb cc calibrate --sample sample.csv --probe probe.ndjson
+OVERALL (share of disappearances that are truly dead):
+  overall   n=20000   dead 47.2% [46.5–47.9]   blocked 6.1%   alive 46.7%
+```
+
+**Requirements & responsible use.** `cc extract/merge/sample/analyze` need the
+[DuckDB CLI](https://duckdb.org) on `PATH` (a single MIT binary) and only download from
+`data.commoncrawl.org` (a CDN — not a scan). The **probe** step (step 4) connects to many distinct
+hosts, which can look like a port scan to your provider — run it from controlled egress or via
+`--browser` (the Crawlora API's proxied fleet), and keep `--concurrency` reasonable. Run
+`crawlora-deadweb cc` for the full command/flag list.
+
 ## Scope & ethics
 
 Each probe is an unauthenticated `GET /` to a public homepage (plus DNS/TCP checks) — the same
