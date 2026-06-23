@@ -115,6 +115,8 @@ COMMANDS:
   crawls      List Common Crawl monthly crawls (optionally as a crawl,ord,date CSV).
   extract     Build a per-registered-domain reachability panel for one crawl (or a range).
   merge       Merge per-crawl panels into a labeled longitudinal panel (alive/dead_candidate/…).
+              At full scale (100M+ domains) add --buckets 32: a memory-safe 2-stage
+              hash-partitioned merge that won't OOM or swap-thrash a small/shared box.
   sample      Draw a stratified calibration sample of disappearance candidates.
   calibrate   Turn probe results (from "crawlora-deadweb --json") into a calibrated dead %.
   analyze     Summary stats over a labeled panel (label mix, last-state split, per-crawl coverage).
@@ -122,6 +124,9 @@ COMMANDS:
 PIPELINE (typical):
   crawlora-deadweb cc extract --from 2018 --to 2026 --out panel/
   crawlora-deadweb cc merge   --panel 'panel/*.parquet' --out labeled.parquet
+      # at full scale, write a memory-safe partitioned panel instead:
+      #   crawlora-deadweb cc merge --panel 'panel/*.parquet' --out labeled/ --buckets 32
+      #   (then point sample/analyze at 'labeled/*.parquet')
   crawlora-deadweb cc sample  --labeled labeled.parquet -n 20000 > sample.csv
   cut -d, -f1 sample.csv | crawlora-deadweb --json --concurrency 50 > probe.ndjson
   crawlora-deadweb cc calibrate --sample sample.csv --probe probe.ndjson

@@ -148,6 +148,8 @@ func runMerge(args []string) error {
 	mem := fs.String("mem", "0", "DuckDB memory_limit (0 = DuckDB default).")
 	tmp := fs.String("tmp", "", "DuckDB temp_directory for spill.")
 	duck := fs.String("duckdb", "", "Path to the duckdb CLI.")
+	buckets := fs.Int("buckets", 0, "If >0, use the memory-safe 2-stage hash-partitioned merge (no-join, ZSTD) writing <out>/part-*.parquet. Recommended for full-scale panels on small/shared boxes — a single-pass GROUP BY over a 100M+-domain panel blows past memory_limit (string aggregates) and can swap-thrash the host.")
+	workdir := fs.String("workdir", "", "Scratch dir for --buckets staging (default: <out>.work).")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -157,6 +159,9 @@ func runMerge(args []string) error {
 	memLimit := *mem
 	if memLimit == "0" {
 		memLimit = ""
+	}
+	if *buckets > 0 {
+		return mergeBucketed(context.Background(), *panel, *out, *k, *n, *buckets, *workdir, memLimit, *threads, *tmp, *duck)
 	}
 	settings := "INSTALL httpfs; LOAD httpfs;\n"
 	if *threads > 0 {
@@ -209,6 +214,102 @@ func buildMergeSQL(panelGlob, out string, k, n int) string {
   GROUP BY domain
 ) TO '%[4]s' (FORMAT PARQUET, COMPRESSION ZSTD);
 `, sqlString(panelGlob), k, n, sqlString(out))
+}
+
+// mergeBucketed is the memory-safe merge for large panels: it (1) streams the
+// panel into `buckets` hash partitions on disk (constant memory, ZSTD), then
+// (2) aggregates each partition independently — avoiding the per-row crawl join
+// (which spills the whole input) and the giant single hash table (string
+// aggregates over 100M+ groups overshoot memory_limit). Output is a directory of
+// <out>/part-NN.parquet readable as a glob by `cc analyze`/`cc sample`.
+func mergeBucketed(ctx context.Context, panelGlob, out string, k, n, buckets int, workdir, memLimit string, threads int, tmp, duck string) error {
+	if workdir == "" {
+		workdir = out + ".work"
+	}
+	partsDir := filepath.Join(workdir, "parts")
+	crawlsCSV := filepath.Join(workdir, "crawls.csv")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(partsDir, 0o755); err != nil {
+		return err
+	}
+	set := bucketSettings(threads, memLimit, tmp)
+	fmt.Fprintf(os.Stderr, "stage 1/2: partitioning panel into %d buckets → %s\n", buckets, partsDir)
+	if err := runDuck(ctx, duck, set+buildPartitionSQL(panelGlob, partsDir, buckets)); err != nil {
+		return fmt.Errorf("stage 1 (partition): %w", err)
+	}
+	if err := runDuck(ctx, duck, fmt.Sprintf(
+		"COPY (SELECT crawl, dense_rank() OVER (ORDER BY crawl) AS ord FROM (SELECT DISTINCT crawl FROM read_parquet('%s'))) TO '%s' (FORMAT CSV, HEADER false);",
+		sqlString(panelGlob), sqlString(crawlsCSV))); err != nil {
+		return fmt.Errorf("crawl ordinals: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "stage 2/2: aggregating %d buckets\n", buckets)
+	for b := 0; b < buckets; b++ {
+		bdir := filepath.Join(partsDir, fmt.Sprintf("bkt=%d", b))
+		if _, err := os.Stat(bdir); err != nil {
+			continue
+		}
+		dest := filepath.Join(out, fmt.Sprintf("part-%d.parquet", b))
+		if err := runDuck(ctx, duck, set+buildBucketAggSQL(bdir, crawlsCSV, dest, k, n)); err != nil {
+			return fmt.Errorf("stage 2 (bucket %d): %w", b, err)
+		}
+	}
+	_ = os.RemoveAll(partsDir)
+	fmt.Fprintf(os.Stderr, "wrote %s/part-*.parquet (%d buckets; labels: alive_present / dead_candidate / dark_ambiguous / intermittent)\n", out, buckets)
+	return nil
+}
+
+func bucketSettings(threads int, memLimit, tmp string) string {
+	var b strings.Builder
+	b.WriteString("SET preserve_insertion_order=false;\n")
+	if threads > 0 {
+		fmt.Fprintf(&b, "SET threads=%d;\n", threads)
+	}
+	if memLimit != "" {
+		fmt.Fprintf(&b, "SET memory_limit='%s';\n", memLimit)
+	}
+	if tmp != "" {
+		fmt.Fprintf(&b, "SET temp_directory='%s';\n", sqlString(tmp))
+	}
+	return b.String()
+}
+
+// buildPartitionSQL streams the panel into hash buckets on disk (ZSTD — the
+// snappy default nearly doubles the size and can fill the volume).
+func buildPartitionSQL(panelGlob, partsDir string, buckets int) string {
+	return fmt.Sprintf(`COPY (
+  SELECT domain, crawl, n_2xx, n_3xx, n_404_410, n_blocked, n_5xx, (hash(domain) %% %[3]d)::INT AS bkt
+  FROM read_parquet('%[1]s') WHERE domain IS NOT NULL AND domain <> ''
+) TO '%[2]s' (FORMAT PARQUET, PARTITION_BY (bkt), COMPRESSION ZSTD, OVERWRITE_OR_IGNORE);
+`, sqlString(panelGlob), sqlString(partsDir), buckets)
+}
+
+// buildBucketAggSQL aggregates one partition with NO per-row join: it uses the
+// crawl string as the order key (min/max/arg_max), then joins the small (~80-row)
+// crawl→ord map afterward.
+func buildBucketAggSQL(bucketDir, crawlsCSV, dest string, k, n int) string {
+	return fmt.Sprintf(`CREATE TEMP TABLE crawls AS SELECT column0 AS crawl, column1::INT AS ord
+  FROM read_csv('%[2]s', header=false, columns={'column0':'VARCHAR','column1':'INT'});
+COPY (
+  WITH total AS (SELECT max(ord) AS m FROM crawls),
+  agg AS (
+    SELECT domain, min(crawl) AS fc, max(crawl) AS lc, count(*) AS n_present,
+      arg_max(CASE WHEN n_2xx>0 THEN 'ok' WHEN n_3xx>0 THEN 'redirect' WHEN n_404_410>0 THEN 'notfound'
+                   WHEN n_blocked>0 THEN 'blocked' WHEN n_5xx>0 THEN 'servererror' ELSE 'other' END, crawl) AS last_state
+    FROM read_parquet('%[1]s/*.parquet') GROUP BY domain
+  )
+  SELECT a.domain AS domain, fcc.ord AS first_ord, lcc.ord AS last_ord, (SELECT m FROM total) AS total_crawls,
+    a.n_present AS n_present, a.last_state AS last_state, (SELECT m FROM total) - lcc.ord AS recent_absence_streak,
+    CASE
+      WHEN (SELECT m FROM total) - lcc.ord = 0 THEN 'alive_present'
+      WHEN a.n_present >= %[4]d AND (SELECT m FROM total) - lcc.ord >= %[5]d AND a.last_state IN ('ok','redirect','notfound') THEN 'dead_candidate'
+      WHEN a.n_present >= %[4]d AND (SELECT m FROM total) - lcc.ord >= %[5]d AND a.last_state IN ('blocked','servererror') THEN 'dark_ambiguous'
+      ELSE 'intermittent'
+    END AS label
+  FROM agg a JOIN crawls fcc ON a.fc = fcc.crawl JOIN crawls lcc ON a.lc = lcc.crawl
+) TO '%[3]s' (FORMAT PARQUET, COMPRESSION ZSTD);
+`, sqlString(bucketDir), sqlString(crawlsCSV), sqlString(dest), k, n)
 }
 
 // ---- cc sample ---------------------------------------------------------------
