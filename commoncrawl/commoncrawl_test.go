@@ -104,6 +104,49 @@ func TestBuildMergeSQLLabels(t *testing.T) {
 	}
 }
 
+func TestBuildPartitionSQL(t *testing.T) {
+	sql := buildPartitionSQL("panel/*.parquet", "work/parts", 32)
+	for _, want := range []string{
+		"(hash(domain) % 32)::INT AS bkt",
+		"PARTITION_BY (bkt)",
+		"COMPRESSION ZSTD",
+		"OVERWRITE_OR_IGNORE",
+		"WHERE domain IS NOT NULL AND domain <> ''",
+		"TO 'work/parts'",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Fatalf("partition SQL missing %q\n%s", want, sql)
+		}
+	}
+	// The literal % must survive fmt (not be eaten as a verb).
+	if strings.Contains(sql, "%!") {
+		t.Fatalf("partition SQL has a bad fmt verb:\n%s", sql)
+	}
+}
+
+func TestBuildBucketAggSQL(t *testing.T) {
+	sql := buildBucketAggSQL("work/parts/bkt=3", "work/crawls.csv", "out/part-3.parquet", 4, 6)
+	for _, want := range []string{
+		"CREATE TEMP TABLE crawls",
+		"read_csv('work/crawls.csv'",
+		"read_parquet('work/parts/bkt=3/*.parquet')",
+		"arg_max(CASE WHEN n_2xx>0",
+		"a.n_present >= 4",
+		"lcc.ord >= 6",
+		"JOIN crawls fcc ON a.fc = fcc.crawl",
+		"dead_candidate", "dark_ambiguous", "alive_present", "intermittent",
+		"TO 'out/part-3.parquet'",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Fatalf("bucket-agg SQL missing %q\n%s", want, sql)
+		}
+	}
+	// No per-row join to the full panel (the trap that spills the whole input).
+	if strings.Contains(sql, "read_parquet('panel") {
+		t.Fatalf("bucket-agg SQL should aggregate the partition, not the panel:\n%s", sql)
+	}
+}
+
 func TestVerdictFor(t *testing.T) {
 	cases := map[string]verdict{"dead": vDead, "blocked": vBlocked, "alive": vAlive, "redirect": vAlive, "": vAlive}
 	for in, want := range cases {
