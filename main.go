@@ -59,7 +59,7 @@ func main() {
 		os.Exit(2)
 	}
 	if *browser && *apiKey == "" {
-		fmt.Fprintln(os.Stderr, "--browser needs a Crawlora API key: set --api-key or $CRAWLORA_API_KEY (get one at https://crawlora.net)")
+		fmt.Fprintln(os.Stderr, "--browser needs a Crawlora API key: set --api-key or $CRAWLORA_API_KEY (get one at https://crawlora.net?utm_source=github&utm_medium=referral&utm_campaign=crawlora-deadweb)")
 		os.Exit(2)
 	}
 
@@ -261,5 +261,5 @@ EXAMPLES:
 FLAGS:
 `)
 	flag.PrintDefaults()
-	fmt.Fprint(os.Stderr, "\nThe open methodology behind https://crawlora.net/dead-web-index · MIT\n")
+	fmt.Fprint(os.Stderr, "\nThe open methodology behind https://crawlora.net/dead-web-index?utm_source=github&utm_medium=referral&utm_campaign=crawlora-deadweb · MIT\n")
 }

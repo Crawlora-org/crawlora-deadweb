@@ -17,7 +17,7 @@ browser-fingerprint arm** — re-probing a blocked domain with a real Chrome TLS
 proxied fleet to see which "blocked" sites are actually reachable — add `--browser`, which calls
 Crawlora's hosted engine.
 
-This powers, and is the open companion to, the **[Dead-Web Index](https://crawlora.net/dead-web-index)** —
+This powers, and is the open companion to, the **[Dead-Web Index](https://crawlora.net/dead-web-index?utm_source=github&utm_medium=referral&utm_campaign=crawlora-deadweb)** —
 a reachability census of the top 10 million domains that found **~14% genuinely dead, not the usual
 27.6%** (most "dead" is anti-bot blocking or a served error).
 
@@ -80,7 +80,7 @@ refusing a datacenter client ≠ the site being unreachable. For the **measured*
 gets through with a real browser fingerprint and the proxied fleet — add `--browser`:
 
 ```sh
-export CRAWLORA_API_KEY=...   # get one at https://crawlora.net
+export CRAWLORA_API_KEY=...   # get one at https://crawlora.net?utm_source=github&utm_medium=referral&utm_campaign=crawlora-deadweb
 crawlora-deadweb --browser reuters.com
 # outcome blocked  reason forbidden (403) ← local
 # ── measured (Crawlora API) ──
@@ -170,6 +170,6 @@ site's Terms of Service and `robots.txt`, and only probe what you're authorized 
 
 ## License
 
-MIT. Built by [Crawlora](https://crawlora.net). See the open
-[Dead-Web Index](https://crawlora.net/dead-web-index) and
+MIT. Built by [Crawlora](https://crawlora.net?utm_source=github&utm_medium=referral&utm_campaign=crawlora-deadweb). See the open
+[Dead-Web Index](https://crawlora.net/dead-web-index?utm_source=github&utm_medium=referral&utm_campaign=crawlora-deadweb) and
 [dataset](https://github.com/Crawlora-org/dead-web-index-data).
